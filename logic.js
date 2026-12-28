@@ -9,6 +9,34 @@ export function wearDays(state, id) {
   return [...new Set(state.log.filter(e => e.ids.includes(id)).map(e => e.d))].sort();
 }
 
+// A pair of shoes for each outfit: only pairs for this place, the longest rested first.
+export function shoesFor(state, { occasion, weather, today = dayKey() }) {
+  const rest = p => { const d = wearDays(state, p.id).filter(x => x <= today).pop(); return d ? Math.min(30, daysBetween(d, today)) : 30; };
+  return state.pieces.filter(p => p.type === 'shoes' && p.suggest && p.when.includes(occasion) && (p.weather === 'both' || p.weather === weather))
+    .map(p => [rest(p) + jitter(today + p.id), p.id]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+}
+
+// Put a file into the closet that is already there: new pieces and days are added, nothing here is replaced or lost.
+export function merge(state, images, file) {
+  const s = structuredClone(state), ims = {}, to = new Map(), today = new Set(s.log.map(e => e.d + keyOf(e.ids))); let added = 0, days = 0;
+  let next = Math.max(0, ...s.pieces.map(p => p.id), ...file.state.pieces.map(p => p.id), ...s.log.flatMap(e => e.ids)) + 1;
+  for (const p of file.state.pieces) {
+    const byKey = p.key && s.pieces.find(q => q.key === p.key), there = s.pieces.find(q => q.id === p.id);
+    // older pieces have no key: then the same number with the same name or photo is the same piece
+    const same = byKey || (there && !(there.key && p.key) && (there.name === p.name || images[there.id] === file.images[p.id]) ? there : null);
+    if (same) { to.set(p.id, same.id); if (p.key && !same.key) same.key = p.key; continue; }
+    const id = there ? next++ : p.id; to.set(p.id, id); s.pieces.push({ ...p, id }); ims[id] = file.images[p.id]; added++;
+  }
+  const ids = a => a.map(i => to.get(i) ?? i), covers = r => o => r.every(i => o.includes(i));
+  for (const e of file.state.log) { const x = { ...e, ids: ids(e.ids) }, k = x.d + keyOf(x.ids); if (today.has(k)) continue; today.add(k); s.log.push(x); days++; }
+  for (const o of file.state.liked) {
+    const pieces = ids(o.pieces), known = s.liked.find(q => keyOf(q.pieces) === keyOf(pieces)); if (s.rejected.some(r => covers(r)(pieces))) continue;
+    if (known) known.when = [...new Set([...known.when, ...o.when])]; else s.liked.push({ ...o, pieces });
+  }
+  for (const r of file.state.rejected) { const x = ids(r); if (!s.rejected.some(q => keyOf(q) === keyOf(x)) && !s.liked.some(o => covers(x)(o.pieces) && state.liked.some(q => keyOf(q.pieces) === keyOf(o.pieces)))) s.rejected.push(x); }
+  return { state: s, images: ims, added, days };
+}
+
 const superset = (ids, part) => part.every(i => ids.includes(i));
 const jitter = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) % 1000) / 1000; };
 

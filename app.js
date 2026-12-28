@@ -1,14 +1,15 @@
-import { OCCASIONS, dayKey, daysBetween, keyOf, wearDays, suggest } from './logic.js';
+import { OCCASIONS, dayKey, daysBetween, keyOf, wearDays, suggest, shoesFor, merge } from './logic.js';
 import { openPhoto } from './photo.js';
 const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
-const TYPES = { top: 'Tops', bottom: 'Trousers', outer: 'Coats', full: 'One piece', inner: 'Inner clothes' };
-const ORDER = { full: 0, top: 1, outer: 2, bottom: 3, inner: 4 };
+const TYPES = { top: 'Tops', bottom: 'Trousers', outer: 'Coats', full: 'One piece', shoes: 'Shoes', inner: 'Inner clothes' };
+const ORDER = { full: 0, top: 1, outer: 2, bottom: 3, shoes: 4, inner: 5 };
 const TABS = { today: 'Today', closet: 'Closet', history: 'History' };
 
 // ---------- storage (only on this phone) ----------
 const db = new Promise((ok, no) => { const r = indexedDB.open('closet', 1); r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('img'); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const tx = async (stores, mode, f) => { const d = await db; return new Promise((ok, no) => { const t = d.transaction(stores, mode); const r = f(t); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); }); };
 let state = null, images = {}, tab = 'today', shown = 3, filter = 'all', sort = 'rest';
+const swaps = new Map(); // outfit -> how many times the user asked for other shoes
 let ui = { occasion: 'Every day', weather: [4, 5, 6, 7, 8, 9].includes(new Date().getMonth()) ? 'hot' : 'cold' };
 try { ui = { ...ui, ...JSON.parse(localStorage.getItem('closet-ui') || '{}') }; } catch { /* first visit */ }
 const saveUi = () => { try { localStorage.setItem('closet-ui', JSON.stringify(ui)); } catch { /* not important */ } };
@@ -24,6 +25,7 @@ const chip = (text, on, f) => { const b = btn(text, f); b.setAttribute('aria-pre
 const piece = id => state.pieces.find(p => p.id === id);
 const pic = (id, alt = '') => el('img', { src: images[id] || 'icon-180.png', alt, loading: 'lazy', decoding: 'async' });
 const sorted = ids => ids.filter(piece).sort((a, b) => ORDER[piece(a).type] - ORDER[piece(b).type]);
+const noShoes = ids => ids.filter(i => piece(i)?.type !== 'shoes'); // ideas are about the clothes, shoes are added after
 const names = ids => sorted(ids).map(i => piece(i).name).join(' + ');
 const ago = d => { const n = daysBetween(d, dayKey()); return n === 0 ? 'today' : n === 1 ? 'yesterday' : n < 0 ? nice(d) : `${n} days ago`; };
 const nice = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -41,16 +43,16 @@ function wear(ids, d = dayKey(), when = null) {
   if (state.log.some(e => e.d === d && keyOf(e.ids) === keyOf(ids))) return toast('This outfit is already saved for that day.');
   change(s => {
     s.log.push({ d, ids: [...ids], when, t: d === dayKey() ? Date.now() : Date.parse(d + 'T12:00') });
-    const known = s.liked.find(o => keyOf(o.pieces) === keyOf(ids));
-    if (when) { if (!known) s.liked.push({ pieces: [...ids], when: [when] }); else if (!known.when.includes(when)) known.when.push(when); }
+    const clothes = noShoes(ids), known = s.liked.find(o => keyOf(o.pieces) === keyOf(clothes));
+    if (when) { if (!known) s.liked.push({ pieces: clothes, when: [when] }); else if (!known.when.includes(when)) known.when.push(when); }
   }, d === dayKey() ? 'Saved for today.' : `Saved for ${nice(d)}.`);
 }
 const never = ids => change(s => { s.rejected.push([...ids]); s.liked = s.liked.filter(o => keyOf(o.pieces) !== keyOf(ids)); }, 'It will not be suggested again.');
 
 // ---------- screens ----------
 function today() {
-  const list = suggest(state, ui), now = state.log.filter(e => e.d === dayKey());
-  const set = n => { Object.assign(ui, n); shown = 3; saveUi(); draw(); };
+  const list = suggest(state, ui), pairs = shoesFor(state, ui), now = state.log.filter(e => e.d === dayKey());
+  const set = n => { Object.assign(ui, n); shown = 3; swaps.clear(); saveUi(); draw(); };
   const out = [];
   if (now.length) out.push(el('section', {}, el('h2', { textContent: 'You wore today' }), now.map(dayRow)));
   out.push(el('h2', { textContent: 'Where are you going?' }), el('div', { className: 'chips' }, OCCASIONS.map(o => chip(o, ui.occasion === o, () => set({ occasion: o })))),
@@ -58,11 +60,12 @@ function today() {
   if (!list.length) {
     out.push(empty('No outfit for this', 'None of your clothes match this place and weather. Try the other weather, or choose the pieces yourself.'));
   }
-  for (const o of list.slice(0, shown)) {
-    const ids = sorted(o.ids), last = state.log.filter(e => keyOf(e.ids) === keyOf(ids)).map(e => e.d).sort().pop();
+  for (const [n, o] of list.slice(0, shown).entries()) {
+    const k = keyOf(o.ids), pair = pairs.length ? [pairs[(n + (swaps.get(k) || 0)) % pairs.length]] : [];
+    const ids = sorted([...o.ids, ...pair]), last = state.log.filter(e => keyOf(noShoes(e.ids)) === k).map(e => e.d).sort().pop();
     out.push(el('article', { className: 'outfit' }, el('div', { className: 'lay' }, ids.map(i => el('button', { type: 'button', onclick: () => card(i), aria: { label: piece(i).name } }, pic(i)))),
       el('h3', { textContent: names(ids) }), el('p', { className: 'soft' }, o.liked ? null : el('span', { className: 'new', textContent: 'New idea. ' }), last ? `Last worn ${ago(last)}` : 'Not worn yet'),
-      el('div', { className: 'row' }, btn('Wear this today', () => wear(ids, dayKey(), ui.occasion), 'go'), btn('Never suggest', () => never(ids), 'plain'))));
+      el('div', { className: 'row' }, btn('Wear this today', () => wear(ids, dayKey(), ui.occasion), 'go'), pairs.length > 1 ? btn('Other shoes', () => { swaps.set(k, (swaps.get(k) || 0) + 1); draw(); }) : null, btn('Never suggest', () => never(o.ids), 'plain'))));
   }
   if (list.length > shown) out.push(el('p', {}, btn(`Show more (${list.length - shown})`, () => { shown += 5; draw(); })));
   return out;
@@ -137,7 +140,7 @@ function form(p) {
       v.name = name.value.trim(); if (busy) return toast('Wait a moment, the photo is not ready.'); if (!v.name) { toast('Give it a name first.'); return name.focus(); } if (!img) return toast('Add a photo first.');
       const newPhoto = p && images[p.id] !== img, id = p ? p.id : Math.max(0, ...state.pieces.map(x => x.id), ...state.log.flatMap(e => e.ids)) + 1;
       if (images[id] !== img) { try { await tx(['img'], 'readwrite', t => t.objectStore('img').put(img, id)); images[id] = img; } catch { return toast('Could not save the photo. Is the phone storage full?'); } }
-      change(s => { const i = s.pieces.findIndex(x => x.id === id), { name: n, type, when: w, weather, suggest: g } = v; if (i < 0) s.pieces.push({ id, name: n, type, when: w, weather, suggest: g }); else Object.assign(s.pieces[i], { name: n, type, when: w, weather, suggest: g }); }, newPhoto ? null : 'Saved.'); if (newPhoto) toast('Saved.'); card(id); // a replaced photo cannot be undone
+      change(s => { const i = s.pieces.findIndex(x => x.id === id), { name: n, type, when: w, weather, suggest: g } = v; if (i < 0) s.pieces.push({ id, key: `own-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name: n, type, when: w, weather, suggest: g }); else Object.assign(s.pieces[i], { name: n, type, when: w, weather, suggest: g }); }, newPhoto ? null : 'Saved.'); if (newPhoto) toast('Saved.'); card(id); // a replaced photo cannot be undone
     }, 'go'));
 }
 
@@ -148,7 +151,12 @@ async function load(d) {
   await queue; await tx(['kv', 'img'], 'readwrite', t => { const im = t.objectStore('img'); im.clear(); for (const [k, x] of Object.entries(d.images)) im.put(x, +k); t.objectStore('kv').put(d.state, 'state'); });
   state = d.state; images = d.images; navigator.storage?.persist?.().catch(() => {});
 }
-const chooser = () => { const f = el('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'packfile', onchange: async () => { const x = f.files[0]; f.value = ''; if (!x) return; try { const d = JSON.parse(await x.text()); if (!valid(d)) throw 0; if (state && !confirm(`Replace everything in the app with this file? It has ${d.state.pieces.length} pieces and ${d.state.log.length} saved outfits.`)) return; await load(d); if (dlg.open) dlg.close(); draw(); toast(`${d.state.pieces.length} pieces loaded.`); } catch { toast('This is not a My Closet file.'); } } }); return f; };
+async function addFile(d) { // new things come in, what is on the phone stays
+  const m = merge(state, images, d); await queue; await tx(['img'], 'readwrite', t => { for (const [k, x] of Object.entries(m.images)) if (x) t.objectStore('img').put(x, +k); });
+  Object.assign(images, m.images); const n = [m.added && (m.added === 1 ? '1 new piece' : `${m.added} new pieces`), m.days && (m.days === 1 ? '1 day' : `${m.days} days`)].filter(Boolean).join(' and ');
+  if (dlg.open) dlg.close(); if (!n) { state = m.state; store(); draw(); return toast('Nothing new in this file.'); } change(s => { Object.assign(s, m.state); }, `${n} added. Your history is still here.`);
+}
+const chooser = () => { const f = el('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'packfile', onchange: async () => { const x = f.files[0]; f.value = ''; if (!x) return; try { const d = JSON.parse(await x.text()); if (!valid(d)) throw 0; if (state) return await addFile(d); await load(d); if (dlg.open) dlg.close(); draw(); toast(`${d.state.pieces.length} pieces loaded.`); } catch { toast('This is not a My Closet file.'); } } }); return f; };
 async function backup() {
   await queue; const s = structuredClone(state); s.backup = dayKey();
   const f = new File([JSON.stringify({ app: 'closet', v: 1, state: s, images })], `my-closet-${dayKey()}.json`, { type: 'application/json' });
@@ -158,7 +166,7 @@ async function backup() {
 }
 function settings() {
   const f = chooser();
-  open(head('Backup'), el('p', { textContent: 'Your clothes and history are only on this phone. Save a backup file sometimes, for example in Files or iCloud Drive.' }), el('p', { className: 'soft', textContent: state.backup ? `Last backup: ${ago(state.backup)}.` : 'No backup yet.' }), el('div', { className: 'row' }, btn('Save a backup', backup, 'go'), btn('Load a file', () => f.click())), f);
+  open(head('Backup'), el('p', { textContent: 'Your clothes and history are only on this phone. Save a backup file sometimes, for example in Files or iCloud Drive. Loading a file adds what is new and keeps your history.' }), el('p', { className: 'soft', textContent: state.backup ? `Last backup: ${ago(state.backup)}.` : 'No backup yet.' }), el('div', { className: 'row' }, btn('Save a backup', backup, 'go'), btn('Load a file', () => f.click())), f);
 }
 function welcome() { const f = chooser(); $('nav').hidden = $('more').hidden = true; $('title').textContent = 'My Closet'; main.replaceChildren(empty('Load your clothes', 'Choose the file my-clothes.json. Your photos stay on this phone.', btn('Choose the file', () => f.click(), 'go')), f); }
 
