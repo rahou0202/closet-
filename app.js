@@ -3,6 +3,7 @@ import { openPhoto } from './photo.js';
 const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
 const TYPES = { top: 'Tops', bottom: 'Trousers', outer: 'Coats', full: 'One piece', shoes: 'Shoes', inner: 'Inner clothes' };
 const ORDER = { full: 0, top: 1, outer: 2, bottom: 3, shoes: 4, inner: 5 };
+const TITLES = { today: 'Hello!', closet: 'My closet', history: 'My days' };
 const TABS = { today: 'Today', closet: 'Closet', history: 'History' };
 
 // ---------- storage (only on this phone) ----------
@@ -34,7 +35,7 @@ const empty = (title, text, ...b) => el('div', {}, el('h2', { textContent: title
 let timer;
 function toast(text, undo) { const t = $('toast'); (dlg.open ? dlg : document.body).append(t); t.replaceChildren(el('span', { textContent: text })); if (undo) t.append(btn('Undo', () => { t.hidden = true; if (dlg.open) dlg.close(); undo(); })); else t.append(el('span')); t.hidden = false; clearTimeout(timer); timer = setTimeout(() => { t.hidden = true; }, 7000); }
 function open(...kids) { dlg.querySelector('.in')?.remove(); dlg.prepend(el('div', { className: 'in' }, ...kids)); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
-const head = t => el('div', { className: 'top' }, el('h2', { textContent: t }), btn('Close', () => dlg.close(), 'plain'));
+const head = t => el('div', { className: 'headrow' }, el('h2', { textContent: t }), btn('Close', () => dlg.close(), 'plain'));
 dlg.addEventListener('close', () => document.body.append($('toast'))); // an open sheet covers the page, so the message moves with it
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
@@ -63,7 +64,7 @@ function today() {
   for (const [n, o] of list.slice(0, shown).entries()) {
     const k = keyOf(o.ids), pair = pairs.length ? [pairs[(n + (swaps.get(k) || 0)) % pairs.length]] : [];
     const ids = sorted([...o.ids, ...pair]), last = state.log.filter(e => keyOf(noShoes(e.ids)) === k).map(e => e.d).sort().pop();
-    out.push(el('article', { className: 'outfit' }, el('div', { className: 'lay' }, ids.map(i => el('button', { type: 'button', onclick: () => card(i), aria: { label: piece(i).name } }, pic(i)))),
+    out.push(el('article', { className: 'outfit' }, el('div', { className: 'lay' + (ids.some(i => piece(i).type === 'outer') ? ' coat' : '') }, ids.map(i => el('button', { type: 'button', className: piece(i).type, onclick: () => card(i), aria: { label: piece(i).name } }, pic(i)))),
       el('h3', { textContent: names(ids) }), el('p', { className: 'soft' }, o.liked ? null : el('span', { className: 'new', textContent: 'New idea. ' }), last ? `Last worn ${ago(last)}` : 'Not worn yet'),
       el('div', { className: 'row' }, btn('Wear this today', () => wear(ids, dayKey(), ui.occasion), 'go'), pairs.length > 1 ? btn('Other shoes', () => { swaps.set(k, (swaps.get(k) || 0) + 1); draw(); }) : null, btn('Never suggest', () => never(o.ids), 'plain'))));
   }
@@ -80,7 +81,7 @@ function closet() {
   const rest = p => lastWorn(p) || '', n = p => wearDays(state, p.id).length;
   const list = state.pieces.filter(p => filter === 'all' || p.type === filter).sort(sort === 'most' ? (a, b) => n(b) - n(a) : sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => rest(a).localeCompare(rest(b)));
   return [el('div', { className: 'chips' }, chip('All', filter === 'all', () => { filter = 'all'; draw(); }), Object.entries(TYPES).map(([k, t]) => chip(t, filter === k, () => { filter = k; draw(); }))),
-    el('div', { className: 'row' }, el('select', { ariaLabel: 'Sort', style: 'flex:1;width:auto', onchange: e => { sort = e.target.value; draw(); } }, [['rest', 'Not worn for longest first'], ['most', 'Most worn first'], ['name', 'By name']].map(([v, t]) => el('option', { value: v, textContent: t, selected: v === sort }))), btn('Add a piece', () => form())),
+    el('div', { className: 'row' }, el('select', { ariaLabel: 'Sort', style: 'flex:1;width:auto', onchange: e => { sort = e.target.value; draw(); } }, [['rest', 'Not worn lately'], ['most', 'Most worn'], ['name', 'By name']].map(([v, t]) => el('option', { value: v, textContent: t, selected: v === sort }))), btn('Add a piece', () => form())),
     el('div', { className: 'grid' }, list.map(p => tile(p, () => card(p.id))))];
 }
 function dayRow(e) {
@@ -112,9 +113,9 @@ function form(p) {
   // new photo: clean it, let the user compare, fix and turn it
   let photo = null, clean = true, busy = false; const tools = el('div', {}), say = t => ph.replaceChildren(el('p', { className: 'soft', role: 'status', textContent: t }));
   const useIt = () => { img = clean ? photo.clean() : photo.original(); show(); bar(); };
-  const bar = () => tools.replaceChildren(...(!photo || busy ? [] : [el('div', { className: 'wrap' }, chip('Clean background', clean, () => { clean = true; photo.mask || photo.ready ? useIt() : find(); }), chip('Original', !clean, () => { clean = false; useIt(); })), el('div', { className: 'wrap' }, photo.ready ? null : btn('Fix the edges', fix), btn('Turn', () => { photo.turn(); clean ? find() : useIt(); }))]));
+  const bar = () => tools.replaceChildren(...(!photo || busy ? [] : [el('div', { className: 'wrap' }, chip('Sticker', clean, () => { clean = true; photo.mask || photo.ready ? useIt() : find(); }), chip('Original', !clean, () => { clean = false; useIt(); })), el('div', { className: 'wrap' }, photo.ready ? null : btn('Fix the edges', fix), btn('Turn', () => { photo.turn(); clean ? find() : useIt(); }))]));
   async function find() {
-    busy = true; bar(); say('Cleaning the background...'); let ok = false; const mine = photo;
+    busy = true; bar(); say('Making your sticker...'); let ok = false; const mine = photo;
     try { ok = await photo.find(); } catch (e) { console.error(e); }
     if (mine !== photo) return; busy = false; clean = ok; useIt(); if (!ok) toast('The piece was not found. Tap Fix the edges to show it.');
   }
@@ -140,7 +141,7 @@ function form(p) {
       v.name = name.value.trim(); if (busy) return toast('Wait a moment, the photo is not ready.'); if (!v.name) { toast('Give it a name first.'); return name.focus(); } if (!img) return toast('Add a photo first.');
       const newPhoto = p && images[p.id] !== img, id = p ? p.id : Math.max(0, ...state.pieces.map(x => x.id), ...state.log.flatMap(e => e.ids)) + 1;
       if (images[id] !== img) { try { await tx(['img'], 'readwrite', t => t.objectStore('img').put(img, id)); images[id] = img; } catch { return toast('Could not save the photo. Is the phone storage full?'); } }
-      change(s => { const i = s.pieces.findIndex(x => x.id === id), { name: n, type, when: w, weather, suggest: g } = v; if (i < 0) s.pieces.push({ id, key: `own-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name: n, type, when: w, weather, suggest: g }); else Object.assign(s.pieces[i], { name: n, type, when: w, weather, suggest: g }); }, newPhoto ? null : 'Saved.'); if (newPhoto) toast('Saved.'); card(id); // a replaced photo cannot be undone
+      change(s => { const i = s.pieces.findIndex(x => x.id === id), { name: n, type, when: w, weather, suggest: g } = v; if (i < 0) s.pieces.push({ id, key: `own-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name: n, type, when: w, weather, suggest: g }); else Object.assign(s.pieces[i], { name: n, type, when: w, weather, suggest: g }); if (newPhoto) s.pieces.find(x => x.id === id).own = true; }, newPhoto ? null : 'Saved.'); if (newPhoto) toast('Saved.'); card(id); // a replaced photo cannot be undone
     }, 'go'));
 }
 
@@ -154,7 +155,7 @@ async function load(d) {
 async function addFile(d) { // new things come in, what is on the phone stays
   const m = merge(state, images, d); await queue; await tx(['img'], 'readwrite', t => { for (const [k, x] of Object.entries(m.images)) if (x) t.objectStore('img').put(x, +k); });
   Object.assign(images, m.images); const n = [m.added && (m.added === 1 ? '1 new piece' : `${m.added} new pieces`), m.days && (m.days === 1 ? '1 day' : `${m.days} days`)].filter(Boolean).join(' and ');
-  if (dlg.open) dlg.close(); if (!n) { state = m.state; store(); draw(); return toast('Nothing new in this file.'); } change(s => { Object.assign(s, m.state); }, `${n} added. Your history is still here.`);
+  if (dlg.open) dlg.close(); if (!n) { state = m.state; store(); draw(); return toast(m.photos ? 'Your clothes are stickers now.' : 'Nothing new in this file.'); } change(s => { Object.assign(s, m.state); }, `${n} added. Your history is still here.`);
 }
 const chooser = () => { const f = el('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'packfile', onchange: async () => { const x = f.files[0]; f.value = ''; if (!x) return; try { const d = JSON.parse(await x.text()); if (!valid(d)) throw 0; if (state) return await addFile(d); await load(d); if (dlg.open) dlg.close(); draw(); toast(`${d.state.pieces.length} pieces loaded.`); } catch { toast('This is not a My Closet file.'); } } }); return f; };
 async function backup() {
@@ -174,7 +175,7 @@ function welcome() { const f = chooser(); $('nav').hidden = $('more').hidden = t
 function go(t) { tab = t; shown = 3; draw(); scrollTo(0, 0); }
 function draw() {
   if (!state) return welcome();
-  $('nav').hidden = $('more').hidden = false; $('title').textContent = TABS[tab];
+  $('nav').hidden = $('more').hidden = false; $('title').textContent = TITLES[tab];
   $('nav').replaceChildren(...Object.entries(TABS).map(([k, t]) => { const b = btn(t, () => go(k)); if (k === tab) b.setAttribute('aria-current', 'page'); return b; }));
   const x = main.querySelector('.chips')?.scrollLeft || 0; main.replaceChildren(...{ today, closet, history }[tab]().flat(3).filter(Boolean)); const c = main.querySelector('.chips'); if (c) c.scrollLeft = x;
 }

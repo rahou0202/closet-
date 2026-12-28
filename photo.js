@@ -1,5 +1,5 @@
-// A photo being prepared: cut the clothes out, let the user fix the cut, put them on the soft grey background.
-const BG = '#e8e8e6', SMALL = 400, BIG = 1100;
+// A photo being prepared: cut the clothes out, let the user fix the cut, make a sticker of them.
+const SMALL = 400, BIG = 1100;
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const draw = c => c.getContext('2d', { willReadFrequently: true });
 
@@ -51,7 +51,7 @@ export class Photo {
     for (let i = 0; i < w * h; i++) { const q = this.hint[i]; if (this.mask && !this.mask[i]) for (let k = 0; k < 3; k++) p[i * 4 + k] = p[i * 4 + k] * .4 + [235, 70, 160][k] * .6; if (q) { const t = q === 1 ? [70, 190, 110] : [255, 200, 40]; for (let k = 0; k < 3; k++) p[i * 4 + k] = p[i * 4 + k] * .3 + t[k] * .7; } }
     g.putImageData(d, 0, 0);
   }
-  original() { const k = Math.min(1, 620 / this.big.width, 760 / this.big.height), c = canvas(Math.round(this.big.width * k), Math.round(this.big.height * k)), g = draw(c); g.fillStyle = BG; g.fillRect(0, 0, c.width, c.height); g.drawImage(this.big, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .84); }
+  original() { const { width: W, height: H } = this.big, c = canvas(W, H), g = draw(c), r = Math.min(W, H) * .05; g.beginPath(); g.moveTo(r, 0); g.arcTo(W, 0, W, H, r); g.arcTo(W, H, 0, H, r); g.arcTo(0, H, 0, 0, r); g.arcTo(0, 0, W, 0, r); g.clip(); g.drawImage(this.big, 0, 0); return sticker(c, 0, 0, W, H); }
   clean() {
     const { width: W, height: H } = this.big, out = canvas(W, H), g = draw(out); g.drawImage(this.big, 0, 0); const d = g.getImageData(0, 0, W, H), p = d.data; let a;
     if (this.ready) { a = new Float32Array(W * H); for (let i = 0; i < W * H; i++) a[i] = p[i * 4 + 3] / 255; }
@@ -62,8 +62,15 @@ export class Photo {
     }
     let x0 = W, y0 = H, x1 = -1, y1 = -1; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = a[y * W + x]; p[y * W * 4 + x * 4 + 3] = v * 255; if (v > .5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
     if (x1 < 0) return this.original(); g.putImageData(d, 0, 0);
-    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, k = Math.min(1.5, 596 / cw, 736 / ch), m = 12, c = canvas(Math.round(cw * k) + 2 * m, Math.round(ch * k) + 2 * m), q = draw(c);
-    q.fillStyle = BG; q.fillRect(0, 0, c.width, c.height); q.imageSmoothingQuality = 'high'; q.shadowColor = 'rgba(40,40,45,.3)'; q.shadowBlur = 11; q.shadowOffsetX = 2; q.shadowOffsetY = 5; q.drawImage(out, x0, y0, cw, ch, m, m, cw * k, ch * k);
-    return c.toDataURL('image/jpeg', .86);
+    return sticker(out, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
   }
+}
+
+function sticker(im, x, y, w, h) { // white edge and a soft shadow; the rest is see-through
+  const E = 8, P = 20, k = Math.min(1.5, (620 - 2 * P) / w, (760 - 2 * P) / h), W = Math.round(w * k), H = Math.round(h * k), shape = canvas(W + 2 * P, H + 2 * P), a = draw(shape), c = canvas(shape.width, shape.height), g = draw(c);
+  a.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
+  for (let i = 0; i < 32; i++) a.drawImage(im, x, y, w, h, P + E * Math.cos(i * Math.PI / 16), P + E * Math.sin(i * Math.PI / 16), W, H);
+  a.globalCompositeOperation = 'source-in'; a.fillStyle = '#fff'; a.fillRect(0, 0, shape.width, shape.height);
+  g.shadowColor = 'rgba(35,50,80,.3)'; g.shadowBlur = 8; g.shadowOffsetY = 5; g.drawImage(shape, 0, 0); g.shadowColor = 'transparent'; g.drawImage(im, x, y, w, h, P, P, W, H);
+  return c.toDataURL('image/webp', .86); // iPhone gives a PNG here, which is fine too
 }

@@ -16,15 +16,19 @@ export function shoesFor(state, { occasion, weather, today = dayKey() }) {
     .map(p => [rest(p) + jitter(today + p.id), p.id]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
 }
 
+// How the first pictures (on grey) start: only those are swapped for stickers, never a photo the user made.
+const GREY = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUEBAQEAwUEBAQGBQUGCA0ICAcHCBALDAkNExAUExIQEhIUFx0ZFBYcFhISGiMaHB4fISEhFBkkJyQgJh0gISD/2wBDAQUGBggHCA8ICA8gFRIVICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICD/w';
+
 // Put a file into the closet that is already there: new pieces and days are added, nothing here is replaced or lost.
 export function merge(state, images, file) {
-  const s = structuredClone(state), ims = {}, to = new Map(), today = new Set(s.log.map(e => e.d + keyOf(e.ids))); let added = 0, days = 0;
+  const s = structuredClone(state), ims = {}, to = new Map(), today = new Set(s.log.map(e => e.d + keyOf(e.ids))); let added = 0, days = 0, photos = 0;
   let next = Math.max(0, ...s.pieces.map(p => p.id), ...file.state.pieces.map(p => p.id), ...s.log.flatMap(e => e.ids)) + 1;
   for (const p of file.state.pieces) {
     const byKey = p.key && s.pieces.find(q => q.key === p.key), there = s.pieces.find(q => q.id === p.id);
     // older pieces have no key: then the same number with the same name or photo is the same piece
     const same = byKey || (there && !(there.key && p.key) && (there.name === p.name || images[there.id] === file.images[p.id]) ? there : null);
-    if (same) { to.set(p.id, same.id); if (p.key && !same.key) same.key = p.key; continue; }
+    if (same) { to.set(p.id, same.id); if (p.key && !same.key) same.key = p.key;
+      const now = images[same.id], neu = file.images[p.id]; if (now?.startsWith(GREY) && !same.own && neu?.startsWith('data:image/webp')) { ims[same.id] = neu; photos++; } continue; }
     const id = there ? next++ : p.id; to.set(p.id, id); s.pieces.push({ ...p, id }); ims[id] = file.images[p.id]; added++;
   }
   const ids = a => a.map(i => to.get(i) ?? i), covers = r => o => r.every(i => o.includes(i));
@@ -34,7 +38,7 @@ export function merge(state, images, file) {
     if (known) known.when = [...new Set([...known.when, ...o.when])]; else s.liked.push({ ...o, pieces });
   }
   for (const r of file.state.rejected) { const x = ids(r); if (!s.rejected.some(q => keyOf(q) === keyOf(x)) && !s.liked.some(o => covers(x)(o.pieces) && state.liked.some(q => keyOf(q.pieces) === keyOf(o.pieces)))) s.rejected.push(x); }
-  return { state: s, images: ims, added, days };
+  return { state: s, images: ims, added, days, photos };
 }
 
 const superset = (ids, part) => part.every(i => ids.includes(i));
