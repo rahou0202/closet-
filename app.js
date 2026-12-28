@@ -1,4 +1,5 @@
 import { OCCASIONS, dayKey, daysBetween, keyOf, wearDays, suggest } from './logic.js';
+import { openPhoto } from './photo.js';
 const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
 const TYPES = { top: 'Tops', bottom: 'Trousers', outer: 'Coats', full: 'One piece', inner: 'Inner clothes' };
 const ORDER = { full: 0, top: 1, outer: 2, bottom: 3, inner: 4 };
@@ -102,25 +103,38 @@ function picker(day) {
   const grid = el('div', { className: 'grid' }, [...state.pieces].filter(p => p.type !== 'inner').sort((a, b) => ORDER[a.type] - ORDER[b.type]).map(p => { const b = tile(p, () => { pick.has(p.id) ? pick.delete(p.id) : pick.add(p.id); b.setAttribute('aria-pressed', pick.has(p.id)); go2.textContent = `Save (${pick.size})`; }, false); return b; }));
   open(head('What did you wear?'), el('label', { textContent: 'Day', htmlFor: 'day' }), el('input', { type: 'date', id: 'day', value: d, max: dayKey(), onchange: e => { d = e.target.value || dayKey(); } }), el('p', { className: 'soft', textContent: 'Tap each piece, then save.' }), grid, el('p', { style: 'position:sticky;bottom:10px' }, go2));
 }
-async function shrink(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const im = new Image(); im.src = url; await im.decode();
-    const k = Math.min(1, 620 / im.naturalWidth, 760 / im.naturalHeight), c = el('canvas', { width: Math.round(im.naturalWidth * k), height: Math.round(im.naturalHeight * k) });
-    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .84);
-  } finally { URL.revokeObjectURL(url); }
-}
 function form(p) {
   const v = p ? structuredClone(p) : { name: '', type: 'top', when: [], weather: 'both', suggest: true }; let img = p && images[p.id];
   const ph = el('div', { className: 'big' }), show = () => ph.replaceChildren(img ? el('img', { src: img, alt: '' }) : el('p', { className: 'soft', textContent: 'No photo yet' })); show();
-  const name = el('input', { type: 'text', id: 'nm', value: v.name, maxLength: 60, autocomplete: 'off' }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (!file.files[0]) return; try { img = await shrink(file.files[0]); show(); } catch { toast('This photo could not be opened.'); } } });
+  // new photo: clean it, let the user compare, fix and turn it
+  let photo = null, clean = true, busy = false; const tools = el('div', {}), say = t => ph.replaceChildren(el('p', { className: 'soft', role: 'status', textContent: t }));
+  const useIt = () => { img = clean ? photo.clean() : photo.original(); show(); bar(); };
+  const bar = () => tools.replaceChildren(...(!photo || busy ? [] : [el('div', { className: 'wrap' }, chip('Clean background', clean, () => { clean = true; photo.mask || photo.ready ? useIt() : find(); }), chip('Original', !clean, () => { clean = false; useIt(); })), el('div', { className: 'wrap' }, photo.ready ? null : btn('Fix the edges', fix), btn('Turn', () => { photo.turn(); clean ? find() : useIt(); }))]));
+  async function find() {
+    busy = true; bar(); say('Cleaning the background...'); let ok = false; const mine = photo;
+    try { ok = await photo.find(); } catch (e) { console.error(e); }
+    if (mine !== photo) return; busy = false; clean = ok; useIt(); if (!ok) toast('The piece was not found. Tap Fix the edges to show it.');
+  }
+  function fix() {
+    let keep = !photo.mask, last = null, turn = 0; const c = el('canvas', { className: 'fix', ariaLabel: 'Photo. Draw on it with your finger.' }), note = el('p', { className: 'soft', role: 'status' }), kinds = el('div', { className: 'wrap' });
+    const help = () => { note.textContent = keep ? 'Draw on the clothes that turned pink by mistake.' : 'Draw on the floor that is not pink yet.'; kinds.replaceChildren(chip('Keep', keep, () => { keep = true; help(); }), chip('Remove', !keep, () => { keep = false; help(); }), btn('Start again', () => { photo.hint.fill(0); again(); }, 'plain')); };
+    const at = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    const again = async () => { const t = ++turn; note.textContent = 'Working...'; try { await photo.find(); } catch (e) { console.error(e); } if (t !== turn) return; photo.view(c); help(); };
+    c.onpointerdown = e => { e.preventDefault(); c.setPointerCapture(e.pointerId); last = at(e); photo.mark(...last, ...last, keep); photo.view(c); };
+    c.onpointermove = e => { if (!last) return; const n = at(e); photo.mark(...last, ...n, keep); last = n; photo.view(c); };
+    c.onpointerup = c.onpointercancel = () => { if (last) { last = null; again(); } };
+    ph.hidden = add.hidden = true; photo.view(c); help();
+    tools.replaceChildren(note, kinds, c, el('p', {}, btn('Done', () => { turn++; ph.hidden = add.hidden = false; clean = !!photo.mask; useIt(); }, 'go')));
+  }
+  const add = btn(img ? 'Replace photo' : 'Add photo', () => file.click());
+  const name = el('input', { type: 'text', id: 'nm', value: v.name, maxLength: 60, autocomplete: 'off' }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { const f = file.files[0]; file.value = ''; if (!f) return; say('Opening the photo...'); try { photo = await openPhoto(f); } catch { show(); return toast('This photo could not be opened.'); } add.textContent = 'Replace photo'; find(); } });
   const when = el('div', { className: 'wrap' }), we = el('div', { className: 'wrap' }), su = el('div', { className: 'wrap' });
   const r = () => { when.replaceChildren(...OCCASIONS.map(o => chip(o, v.when.includes(o), () => { v.when = v.when.includes(o) ? v.when.filter(x => x !== o) : [...v.when, o]; r(); }))); we.replaceChildren(...[['hot', 'Hot'], ['cold', 'Cold'], ['both', 'Both']].map(([k, t]) => chip(t, v.weather === k, () => { v.weather = k; r(); }))); su.replaceChildren(...[[true, 'Yes'], [false, 'No']].map(([k, t]) => chip(t, v.suggest === k, () => { v.suggest = k; r(); }))); }; r();
-  open(head(p ? 'Change details' : 'Add a piece'), ph, btn(img ? 'Replace photo' : 'Add photo', () => file.click()), file, el('label', { textContent: 'Name', htmlFor: 'nm' }), name,
+  open(head(p ? 'Change details' : 'Add a piece'), ph, tools, add, file, el('label', { textContent: 'Name', htmlFor: 'nm' }), name,
     el('label', { textContent: 'Kind', htmlFor: 'kd' }), el('select', { id: 'kd', onchange: e => { v.type = e.target.value; } }, Object.entries(TYPES).map(([k, t]) => el('option', { value: k, textContent: t, selected: k === v.type }))),
     el('label', { textContent: 'When do you wear it?' }), when, el('label', { textContent: 'Weather' }), we, el('label', { textContent: 'Use it in suggestions?' }), su,
     btn('Save', async () => {
-      v.name = name.value.trim(); if (!v.name) { toast('Give it a name first.'); return name.focus(); } if (!img) return toast('Add a photo first.');
+      v.name = name.value.trim(); if (busy) return toast('Wait a moment, the photo is not ready.'); if (!v.name) { toast('Give it a name first.'); return name.focus(); } if (!img) return toast('Add a photo first.');
       const newPhoto = p && images[p.id] !== img, id = p ? p.id : Math.max(0, ...state.pieces.map(x => x.id), ...state.log.flatMap(e => e.ids)) + 1;
       if (images[id] !== img) { try { await tx(['img'], 'readwrite', t => t.objectStore('img').put(img, id)); images[id] = img; } catch { return toast('Could not save the photo. Is the phone storage full?'); } }
       change(s => { const i = s.pieces.findIndex(x => x.id === id), { name: n, type, when: w, weather, suggest: g } = v; if (i < 0) s.pieces.push({ id, name: n, type, when: w, weather, suggest: g }); else Object.assign(s.pieces[i], { name: n, type, when: w, weather, suggest: g }); }, newPhoto ? null : 'Saved.'); if (newPhoto) toast('Saved.'); card(id); // a replaced photo cannot be undone

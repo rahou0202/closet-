@@ -1,5 +1,5 @@
 // Works without internet: newest version when online, saved copy when not.
-const NAME = 'closet-2', FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const NAME = 'closet-3', FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'photo.js', 'cutout.js', 'cut-worker.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('closet-') && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
