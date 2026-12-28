@@ -1,0 +1,6 @@
+# Never upload the private clothes file or backups
+my-clothes*.json
+my-closet*.json
+*.jpg
+*.jpeg
+*.heic
